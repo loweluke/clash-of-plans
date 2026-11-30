@@ -764,7 +764,7 @@ function render() {
       </table></div></article>`;
   })(); });
   const cols = blockCols();
-  const layout = cols >= 3 ? [['G', 'W'], ['E'], ['D']] : cols === 2 ? [['G', 'E', 'W'], ['D']] : [['G', 'E', 'D', 'W']];
+  const layout = cols >= 3 ? [['G', 'W'], ['E'], ['D']] : cols === 2 ? [['G', 'D'], ['E', 'W']] : [['G', 'E', 'D', 'W']];
   html += `<section class="blocks" style="--cols:${cols}">${layout.map(c => `<div class="stack">${c.map(id => blockHtml[id] || '').join('')}</div>`).join('')}</section>`;
   app.innerHTML = html;
 }
