@@ -102,7 +102,7 @@ header .pct { color: #fff; text-shadow: var(--outline); }
 .putback { white-space: nowrap; }
 
 /* blocks */
-.blocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 720px), 1fr)); gap: 16px; align-items: start; }
+.blocks { display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)); gap: 16px; align-items: start; }
 .stack { display: grid; gap: 16px; align-content: start; }
 .block { --c: var(--gold); background: var(--surface); border: 2px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .block.elixir { --c: var(--elixir); } .block.dark { --c: var(--dark); } .block.walls { --c: var(--walls); }
@@ -668,6 +668,11 @@ function groupTr(g, ri, t, open) {
     ${t ? `<td class="n" title="Next level">${dur(rowDays(first))}</td><td class="n">${dur(sum(r => rowDays(r) * r.left))}</td>` : ''}
     <td class="n ord">${(() => { const same = g.every(r => r.prio === first.prio); return `<input class="prio gprio" type="number" inputmode="numeric" value="${first.prio}" data-n="${esc(first.n)}" aria-label="Priority for every level of ${esc(first.n)}" title="Position of the next level in its queue. Type a number to move all of this item’s levels there.">`; })()}</td></tr>`;
 }
+
+/* how many table columns fit: each table needs about 580px */
+function blockCols() { const w = ($('#app') || document.body).clientWidth || window.innerWidth; return w >= 3 * 580 + 32 ? 3 : w >= 2 * 580 + 16 ? 2 : 1; }
+let lastCols = 0;
+window.addEventListener('resize', () => { const c = blockCols(); if (c !== lastCols) { lastCols = c; if (S.plan) render(); } });
 const THEME_LABEL = { auto: 'Theme: match Mac', light: 'Theme: day', dark: 'Theme: night' };
 function applyTheme() { const t = S.set.theme || 'auto'; if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t; const b = $('#btnTheme'); if (b) b.textContent = THEME_LABEL[t]; }
 
@@ -685,7 +690,7 @@ const QUEUES = [
 ];
 function bar(p) { return `<div class="bar" role="progressbar" aria-valuenow="${Math.round(p * 100)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${(p * 100).toFixed(1)}%"></i></div>`; }
 function render() {
-  applyTheme(); syncNote();
+  applyTheme(); syncNote(); lastCols = blockCols();
   const app = $('#app');
   $('#pricesNote').textContent = S.data ? `Prices from the Clash of Clans Wiki, updated ${new Date(S.data.updated).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.` : 'Prices haven’t been loaded yet.';
   const ev = eventCut(), evSet = +S.set.eventDiscount || 0;
@@ -750,13 +755,17 @@ function render() {
         <tfoot><tr><td></td><th scope="row">Total</th><td class="n">${fmt(cnt)}</td><td class="each"></td><td class="n">${fmt(tot)}${ri}</td>${t ? `<td></td><td class="n">${dur(tdays)}</td>` : ''}<td class="ord"></td></tr></tfoot>
       </table></div></article>`;
   })(); });
-  html += `<section class="blocks"><div class="stack">${blockHtml.G}${blockHtml.W}</div>${blockHtml.E}${blockHtml.D}</section>`;
+  const cols = blockCols();
+  const layout = cols >= 3 ? [['G', 'W'], ['E'], ['D']] : cols === 2 ? [['G', 'E', 'W'], ['D']] : [['G', 'E', 'D', 'W']];
+  html += `<section class="blocks" style="--cols:${cols}">${layout.map(c => `<div class="stack">${c.map(id => blockHtml[id] || '').join('')}</div>`).join('')}</section>`;
   app.innerHTML = html;
 }
 
 
 /* ---------- sync via a private GitHub gist ---------- */
 const SYNC_STORE = 'clashOfPlans.sync';
+// how each device looks stays with that device: folded sections, open items, filters, theme
+const VIEW_KEYS = ['closed', 'open', 'times', 'queue', 'sort', 'theme', 'search'];
 const GIST_DESC = 'Clash of Plans sync';
 const GIST_FILE = 'clash-of-plans.json';
 let SY = (() => { try { return JSON.parse(localStorage.getItem(SYNC_STORE)) || {}; } catch (e) { return {}; } })();
@@ -766,11 +775,12 @@ async function gh(path, opts = {}) {
   if (!res.ok) { const e = new Error(res.status === 401 ? 'GitHub didn’t accept that key.' : res.status === 403 || res.status === 404 ? 'That key can’t reach your gists. Check it has gist permission.' : `GitHub said ${res.status}.`); e.status = res.status; throw e; }
   return res.status === 204 ? null : res.json();
 }
-function payload() { return JSON.stringify({ app: 'clash-of-plans', v: 1, savedAt: S.savedAt || 0, plan: S.plan, set: { ...S.set, search: '' }, undo: S.undo }); }
+function payload() { const set = { ...S.set }; VIEW_KEYS.forEach(k => delete set[k]); return JSON.stringify({ app: 'clash-of-plans', v: 1, savedAt: S.savedAt || 0, plan: S.plan, set, undo: S.undo }); }
 function applyRemote(p) {
   if (!p || p.app !== 'clash-of-plans') return false;
   if ((p.savedAt || 0) <= (S.savedAt || 0)) return false;
-  S.plan = p.plan; S.undo = p.undo || []; S.set = Object.assign(blank().set, p.set || {}, { search: S.set.search || '' }); S.savedAt = p.savedAt;
+  const local = {}; VIEW_KEYS.forEach(k => { if (k in S.set) local[k] = S.set[k]; });
+  S.plan = p.plan; S.undo = p.undo || []; S.set = Object.assign(blank().set, p.set || {}, local); S.savedAt = p.savedAt;
   try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) { }
   return true;
 }
@@ -843,9 +853,9 @@ document.addEventListener('click', e => {
   if (t.classList.contains('tick')) return started(t.dataset.k);
   if (t.classList.contains('putback')) return putBack(t.dataset.k);
   if (t.classList.contains('sect')) { S.set.closed = S.set.closed || {}; S.set.closed[t.dataset.sect] = !S.set.closed[t.dataset.sect]; save(true); return render(); }
-  if (t.classList.contains('fold')) { S.set.open = S.set.open || {}; S.set.open[t.dataset.n] = !S.set.open[t.dataset.n]; save(); return render(); }
-  if (t.id === 'btnExpand') { const all = !!(S.plan && S.plan.rows.some(r => !(S.set.open || {})[r.n])); S.set.open = {}; if (all && S.plan) S.plan.rows.forEach(r => S.set.open[r.n] = true); save(); return render(); }
-  if (t.dataset.queue) { S.set.queue = t.dataset.queue; save(); return render(); }
+  if (t.classList.contains('fold')) { S.set.open = S.set.open || {}; S.set.open[t.dataset.n] = !S.set.open[t.dataset.n]; save(true); return render(); }
+  if (t.id === 'btnExpand') { const all = !!(S.plan && S.plan.rows.some(r => !(S.set.open || {})[r.n])); S.set.open = {}; if (all && S.plan) S.plan.rows.forEach(r => S.set.open[r.n] = true); save(true); return render(); }
+  if (t.dataset.queue) { S.set.queue = t.dataset.queue; save(true); return render(); }
   if (t.id !== 'btnMenu' && t.closest('.actions') && $('.top').classList.contains('open')) { $('.top').classList.remove('open'); $('#btnMenu').setAttribute('aria-expanded', 'false'); }
   switch (t.id) {
     case 'btnMenu': { const o = $('.top').classList.toggle('open'); t.setAttribute('aria-expanded', String(o)); return; }
@@ -865,7 +875,7 @@ document.addEventListener('click', e => {
     case 'btnBackup': return backup();
     case 'btnRestore': return $('#restoreFile').click();
     case 'btnUndo': return undo();
-    case 'btnTheme': S.set.theme = { auto: 'light', light: 'dark', dark: 'auto' }[S.set.theme || 'auto']; save(); return applyTheme();
+    case 'btnTheme': S.set.theme = { auto: 'light', light: 'dark', dark: 'auto' }[S.set.theme || 'auto']; save(true); return applyTheme();
   }
 });
 document.addEventListener('change', e => {
@@ -873,8 +883,8 @@ document.addEventListener('change', e => {
   if (t.classList.contains('gprio')) return setGroupPrio(t.dataset.n, t.value);
   if (t.classList.contains('prio')) return setPrio(t.dataset.k, t.value);
   if (t.classList.contains('qty')) return setLeft(t.dataset.k, t.value);
-  if (t.id === 'optTimes') { S.set.times = t.checked; save(); return render(); }
-  if (t.id === 'optSort') { S.set.sort = t.value; save(); return render(); }
+  if (t.id === 'optTimes') { S.set.times = t.checked; save(true); return render(); }
+  if (t.id === 'optSort') { S.set.sort = t.value; save(true); return render(); }
   if (t.id === 'setDiscount') { S.set.discount = Math.max(0, Math.min(90, +t.value || 0)); t.value = S.set.discount; save(); return render(); }
   if (t.id === 'setEvent') { S.set.eventDiscount = Math.max(0, Math.min(90, +t.value || 0)); t.value = S.set.eventDiscount; save(); return render(); }
   if (t.id === 'setEventEnd') { S.set.eventEnd = t.value || ''; save(); return render(); }
