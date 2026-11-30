@@ -279,6 +279,7 @@ table.slots td.n { white-space: nowrap; }
       <button id="btnPrices">Update prices</button>
       <button id="btnBackup">Save backup</button>
       <button id="btnRestore">Load backup</button>
+      <button id="btnReload">Reload</button>
       <button id="btnTheme">Theme: match Mac</button>
       <input id="restoreFile" type="file" accept="application/json,.json" hidden>
     </div>
@@ -303,7 +304,7 @@ table.slots td.n { white-space: nowrap; }
   </div>
   <p class="note-line" id="pricesNote"></p>
   <main id="app"></main>
-  <footer>Clash of Plans is a fan-made tool, not affiliated with Supercell. Prices and pictures come from the Clash of Clans Wiki (CC BY-SA).</footer>
+  <footer>Clash of Plans is a fan-made tool, not affiliated with Supercell. Prices and pictures come from the Clash of Clans Wiki (CC BY-SA). <span id="appVersion"></span></footer>
 </div>
 <dialog id="dlgImport" aria-labelledby="impTitle">
   <h2 id="impTitle">Import village</h2>
@@ -335,6 +336,7 @@ table.slots td.n { white-space: nowrap; }
 <script>
 'use strict';
 /* ================= Clash of Plans ================= */
+const APP_VERSION = '2026.11.30.2';
 const STORE = 'clashOfPlans.v1';
 const API = 'https://clashofclans.fandom.com/api.php';
 
@@ -958,6 +960,20 @@ function openSync() {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull(); });
 
+
+/* ---------- updates ---------- */
+async function latestVersion() {
+  if (!/^https?:/.test(location.protocol)) return null;
+  try { const t = await (await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' })).text(); const m = t.match(/APP_VERSION = '([^']+)'/); return m ? m[1] : null; } catch (e) { return null; }
+}
+async function reloadApp() {
+  const v = await latestVersion();
+  if (v && v === APP_VERSION) { toast(`You’re on the latest version (${APP_VERSION}).`); return; }
+  try { await fetch(location.pathname, { cache: 'reload' }); } catch (e) { }
+  location.reload();
+}
+async function checkForUpdate() { const v = await latestVersion(); if (v && v !== APP_VERSION) toast(`A new version of Clash of Plans is ready (${v}).`, 'Update', reloadApp); }
+
 /* ---------- toast & dialogs ---------- */
 let toastTimer;
 function toast(msg, action, fn) {
@@ -989,6 +1005,7 @@ document.addEventListener('click', e => {
     case 'btnHistory': renderHistory(); return openDialog('#dlgHistory');
     case 'closeHistory': return closeDialog('#dlgHistory');
     case 'btnReset': return resetOrder();
+    case 'btnReload': return reloadApp();
     case 'btnSync': return openSync();
     case 'syncConnect': { const v = $('#syncToken').value; if (!v.trim()) return; return connectSync(v); }
     case 'syncDisconnect': return disconnectSync();
@@ -1024,6 +1041,8 @@ if (SY.token && SY.gistId) pull(true);
 if (!S.data) setTimeout(() => updatePrices(), 300);
 // keep the 'free in' times fresh
 setInterval(() => { if (document.visibilityState === 'visible' && S.plan && !/INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || '') && !document.querySelector('dialog[open]')) render(); }, 60000);
+const ver = document.getElementById('appVersion'); if (ver) ver.textContent = `Version ${APP_VERSION}.`;
+setTimeout(checkForUpdate, 2000);
 
 </script>
 </body>
