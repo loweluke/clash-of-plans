@@ -350,7 +350,7 @@ const IDS = {
   12000000: 'Bomb', 12000001: 'Spring Trap', 12000002: 'Giant Bomb', 12000005: 'Air Bomb', 12000006: 'Seeking Air Mine', 12000008: 'Skeleton Trap', 12000016: 'Tornado Trap',
   28000000: 'Barbarian King', 28000001: 'Archer Queen', 28000002: 'Grand Warden', 28000004: 'Royal Champion', 28000006: 'Minion Prince', 28000007: 'Dragon Duke',
   4000000: 'Barbarian', 4000001: 'Archer', 4000002: 'Goblin', 4000003: 'Giant', 4000004: 'Wall Breaker', 4000005: 'Balloon', 4000006: 'Wizard', 4000007: 'Healer', 4000008: 'Dragon', 4000009: 'P.E.K.K.A', 4000010: 'Minion', 4000011: 'Hog Rider', 4000012: 'Valkyrie', 4000013: 'Golem', 4000015: 'Witch', 4000017: 'Lava Hound', 4000022: 'Bowler', 4000023: 'Baby Dragon', 4000024: 'Miner', 4000053: 'Yeti', 4000058: 'Ice Golem', 4000059: 'Electro Dragon', 4000065: 'Dragon Rider', 4000082: 'Headhunter', 4000095: 'Electro Titan', 4000097: 'Apprentice Warden', 4000110: 'Root Rider', 4000123: 'Druid', 4000150: 'Furnace', 4000195: 'Thrower', 4000196: 'Meteor Golem', 4000197: 'Ruin Witch',
-  4000051: 'Wall Wrecker', 4000052: 'Battle Blimp', 4000062: 'Stone Slammer', 4000075: 'Siege Barracks', 4000087: 'Log Launcher', 4000091: 'Flame Flinger', 4000092: 'Battle Drill',
+  4000051: 'Wall Wrecker', 4000052: 'Battle Blimp', 4000062: 'Stone Slammer', 4000075: 'Siege Barracks', 4000087: 'Log Launcher', 4000091: 'Flame Flinger', 4000092: 'Battle Drill', 4000198: 'Troop Launcher',
   26000000: 'Lightning Spell', 26000001: 'Healing Spell', 26000002: 'Rage Spell', 26000003: 'Jump Spell', 26000005: 'Freeze Spell', 26000009: 'Poison Spell', 26000010: 'Earthquake Spell', 26000011: 'Haste Spell', 26000016: 'Clone Spell', 26000017: 'Skeleton Spell', 26000028: 'Bat Spell', 26000035: 'Invisibility Spell', 26000053: 'Recall Spell', 26000070: 'Overgrowth Spell', 26000098: 'Revive Spell', 26000109: 'Ice Block Spell', 26000123: 'Angry Spell',
   73000000: 'L.A.S.S.I', 73000001: 'Electro Owl', 73000002: 'Mighty Yak', 73000003: 'Unicorn', 73000004: 'Phoenix', 73000007: 'Frosty', 73000008: 'Diggy', 73000009: 'Poison Lizard'
 };
@@ -566,15 +566,25 @@ function buildPlan(exp) {
   const agg = {};
   Object.entries(owned).forEach(([n, groups]) => {
     const lv = levelsOf(n);
-    groups.forEach(g => lv.filter(l => l.L > g.lvl && allowed(l, caps) && l.c > 0).forEach(l => {
+    groups.forEach(g => lv.filter(l => allowed(l, caps) && l.c > 0).forEach(l => {
+      const done = l.L <= g.lvl, isOld = allowed(l, prevCaps);
+      // levels you've already done only count if they're new at this Town Hall: that's what progress is measured against
+      if (done && isOld) return;
       const k = n + '|' + l.L;
-      if (!agg[k]) agg[k] = { k, n, L: l.L, start: 0, left: 0, queue: QUEUE_OF(l.q), old: allowed(l, prevCaps) };
-      agg[k].start += g.cnt; agg[k].left += g.cnt;
+      if (!agg[k]) agg[k] = { k, n, L: l.L, start: 0, left: 0, queue: QUEUE_OF(l.q), old: isOld };
+      agg[k].start += g.cnt; if (!done) agg[k].left += g.cnt;
     }));
   });
   const nextTH = levelsOf('Town Hall').find(l => l.L === th + 1);
   if (nextTH) agg['Town Hall|' + nextTH.L] = { k: 'Town Hall|' + nextTH.L, n: 'Town Hall', L: nextTH.L, start: 1, left: 1, queue: 'Builder', old: false };
+  // same Town Hall as before: keep last-TH leftovers you've finished since, so progress doesn't go backwards
+  if (S.plan && S.plan.th === th) S.plan.rows.forEach(r => {
+    if (!r.old) return;
+    const a = agg[r.k];
+    if (a) a.start = Math.max(a.start, r.start); else agg[r.k] = { ...r, left: 0 };
+  });
   const rows = Object.values(agg);
+  rows.forEach(r => r.base = r.left); // what was left at import: the Started list only shows what you've ticked since
   // pet rotation
   applyDefaults(rows);
   const oldPrio = S.plan ? Object.fromEntries(S.plan.rows.filter(r => r.custom).map(r => [r.k, r.prio])) : {};
@@ -588,7 +598,7 @@ function doImport(text) {
   try {
     const { plan, unknown } = buildPlan(exp);
     S.plan = plan; S.undo = []; normalise(); save(); closeDialog('#dlgImport'); render();
-    toast(`Imported Town Hall ${plan.th}: ${plan.rows.reduce((a, r) => a + r.left, 0)} upgrades left.${unknown.length ? ` ${unknown.length} item${unknown.length > 1 ? 's' : ''} in your export aren’t recognised yet (IDs ${unknown.slice(0, 6).join(', ')}).` : ''}`);
+    toast(`Imported Town Hall ${plan.th}: ${plan.rows.reduce((a, r) => a + r.left, 0)} upgrades left.${unknown.length ? ` ${unknown.length === 1 ? '1 item in your export isn’t' : unknown.length + ' items in your export aren’t'} recognised yet (ID${unknown.length > 1 ? 's' : ''} ${unknown.slice(0, 6).join(', ')}).` : ''}`);
   } catch (e) { showImportError(e.message); }
 }
 function showImportError(msg) { const el = $('#importError'); el.textContent = msg; el.hidden = false; }
@@ -643,13 +653,13 @@ function setLeft(k, v) {
 }
 
 function putBack(k) {
-  const r = S.plan && S.plan.rows.find(x => x.k === k); if (!r || r.left >= r.start) return;
+  const r = S.plan && S.plan.rows.find(x => x.k === k); if (!r || r.left >= (r.base ?? r.start)) return;
   r.left++; dropStart(k); normalise(); save(); render(); renderHistory(); toast(`Put back ${r.n} level ${r.L}.`);
 }
 function renderHistory() {
   const box = $('#historyList'); if (!box) return;
-  const rows = S.plan ? S.plan.rows.filter(r => r.left < r.start).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0) || a.n.localeCompare(b.n) || a.L - b.L) : [];
-  box.innerHTML = rows.length ? `<ul class="hist">${rows.map(r => `<li class="${{ Builder: 'builders', Lab: 'lab', Pets: 'pets' }[r.queue]}"><span class="nm">${icon(r.n, r.L)}<span><b>${esc(r.n)} ${r.L}</b><small>${r.start > 1 ? `${r.start - r.left} of ${r.start} started` : 'Started'}${r.lastAt ? `, ${new Date(r.lastAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}</small></span></span><button class="putback" data-k="${esc(r.k)}">Put back one</button></li>`).join('')}</ul>` : '<p>Nothing started yet. Press ✓ on an upgrade when you start it in the game.</p>';
+  const rows = S.plan ? S.plan.rows.filter(r => r.left < (r.base ?? r.start)).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0) || a.n.localeCompare(b.n) || a.L - b.L) : [];
+  box.innerHTML = rows.length ? `<ul class="hist">${rows.map(r => `<li class="${{ Builder: 'builders', Lab: 'lab', Pets: 'pets' }[r.queue]}"><span class="nm">${icon(r.n, r.L)}<span><b>${esc(r.n)} ${r.L}</b><small>${(r.base ?? r.start) > 1 ? `${(r.base ?? r.start) - r.left} of ${r.base ?? r.start} started` : 'Started'}${r.lastAt ? `, ${new Date(r.lastAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}</small></span></span><button class="putback" data-k="${esc(r.k)}">Put back one</button></li>`).join('')}</ul>` : '<p>Nothing started yet. Press ✓ on an upgrade when you start it in the game.</p>';
 }
 
 
