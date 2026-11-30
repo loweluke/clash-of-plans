@@ -187,7 +187,7 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .legend { order: 60; }
 
 /* phones */
-@media (max-width: 760px) {
+@media (max-width: 760px), (pointer: coarse) and (max-height: 540px) {
   .wrap { padding-left: 10px; padding-right: 10px; }
   .top { padding: 10px 12px; flex-wrap: nowrap; position: relative; margin-bottom: 16px; }
   .brand { gap: 10px; }
@@ -223,7 +223,7 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
   .ic { width: 26px; height: 26px; }
   .block header h2, .queue h2 { font-size: 20px; }
 }
-@media (max-width: 760px) and (prefers-reduced-motion: reduce) { .ftoggle::after { transition: none; } }
+@media (max-width: 760px) and (prefers-reduced-motion: reduce), (pointer: coarse) and (max-height: 540px) and (prefers-reduced-motion: reduce) { .ftoggle::after { transition: none; } }
 
 /* collapsible sections */
 .queue > header, .block > header { position: relative; }
@@ -238,6 +238,33 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .queue.closed .inner, .block.closed .scroll { display: none; }
 .block.closed .bar { display: none; }
 @media (prefers-reduced-motion: reduce) { .sch { transition: none; } }
+
+/* coming up */
+.upcoming { --c: var(--wood); background: var(--surface); border: 2px solid var(--line); border-radius: var(--radius); overflow: hidden; margin-bottom: 16px; }
+.upcoming > header { position: relative; display: flex; justify-content: space-between; align-items: baseline; background: var(--wood); color: #fff; padding: 8px 14px 6px; }
+.upcoming > header h2 { font-size: 23px; text-shadow: var(--outline); }
+.upcoming .inner { padding: 12px 14px 10px; }
+.upcoming.closed .inner { display: none; }
+.uphead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+.uphead p { margin: 0; }
+.needs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 10px 0 6px; }
+.need { background: var(--surface2); border: 2px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; }
+.need span { color: var(--muted); font-size: 13px; font-weight: 600; }
+.need b { font-family: var(--display); font-weight: 400; font-size: 26px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.need .ri { width: 20px; height: 20px; vertical-align: -2px; }
+.upcoming .note { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
+table.slots tbody th { min-width: 0; white-space: nowrap; font-weight: 700; }
+table.slots tr.builders > th { border-left: 4px solid var(--builders); }
+table.slots tr.lab > th { border-left: 4px solid var(--lab); }
+table.slots tr.pets > th { border-left: 4px solid var(--pets); }
+table.slots small { display: block; color: var(--muted); font-weight: 500; }
+table.slots td { white-space: normal; }
+table.slots td.n { white-space: nowrap; }
+.muted { color: var(--muted); }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 540px) {
+  .needs { gap: 6px; } .need { padding: 6px 8px; } .need b { font-size: 18px; }
+  .uphead .seg { width: 100%; } .uphead .seg button { flex: 1; }
+}
 </style>
 </head>
 <body>
@@ -401,7 +428,8 @@ function dur(d) { if (!d) return '–'; if (d >= 1) { const D = Math.floor(d), H
 const RES_FILE = { G: ['Gold.png', '💰', 'gold'], E: ['Elixir.png', '💦', 'elixir'], D: ['Dark Elixir.png', '🩸', 'dark elixir'] };
 const RES_ICON = new Proxy({}, { get: (_, k) => { const f = RES_FILE[k]; if (!f) return ''; return `<img class="ri" src="${FP(f[0])}" alt="${f[2]}" onerror="this.replaceWith(document.createTextNode('${f[1]}'))">`; } });
 const QUEUE_OF = q => q === 'L' ? 'Lab' : q === 'P' ? 'Pets' : 'Builder';
-function levelsOf(n) { return (S.data ? S.data.levels : []).filter(l => l.n === n).sort((a, b) => a.L - b.L); }
+let LV = { src: null, m: {} };
+function levelsOf(n) { if (LV.src !== S.data) { const m = {}; (S.data ? S.data.levels : []).forEach(l => (m[l.n] = m[l.n] || []).push(l)); Object.values(m).forEach(a => a.sort((x, y) => x.L - y.L)); LV = { src: S.data, m }; } return LV.m[n] || []; }
 function maxBuilding(n, th) { return Math.max(0, ...levelsOf(n).filter(l => l.q === 'T' && l.rl <= th).map(l => l.L)); }
 function capsAt(th) { return { T: th, L: maxBuilding('Laboratory', th), H: maxBuilding('Hero Hall', th), P: maxBuilding('Pet House', th) }; }
 function allowed(l, caps) { return l.rl <= caps[l.q]; }
@@ -518,13 +546,14 @@ function buildPlan(exp) {
   const th = ((exp.buildings || []).find(b => b.data === 1000001) || {}).lvl;
   if (!th) throw new Error('No Town Hall found. Paste the whole export, starting with {"tag".');
   const caps = capsAt(th), prevCaps = capsAt(th - 1);
-  const owned = {}, unknown = [];
+  const owned = {}, unknown = [], running = [];
   const add = (list) => (list || []).forEach(e => {
     if (IGNORE_IDS.has(e.data)) return;
     const n = IDS[e.data];
     if (!n || !ITEM[n]) { unknown.push(e.data); return; }
     if (n === 'Town Hall') return;
     (owned[n] = owned[n] || []).push({ lvl: (e.lvl || 0) + (e.timer ? 1 : 0), cnt: e.cnt || 1 });
+    if (e.timer && n !== 'Walls') running.push({ n, L: (e.lvl || 0) + 1, secs: e.timer, q: QUEUE_OF(ITEM[n].q) });
   });
   ['buildings', 'traps', 'heroes', 'units', 'siege_machines', 'spells', 'pets'].forEach(k => add(exp[k]));
   // things not in the export yet: new troops, spells, pets, sieges, and the merged defences
@@ -550,7 +579,7 @@ function buildPlan(exp) {
   applyDefaults(rows);
   const oldPrio = S.plan ? Object.fromEntries(S.plan.rows.filter(r => r.custom).map(r => [r.k, r.prio])) : {};
   rows.forEach(r => { if (oldPrio[r.k] != null) { r.prio = oldPrio[r.k]; r.custom = true; } });
-  return { plan: { th, imported: new Date().toISOString(), rows, tag: exp.tag || '', prioV: 3 }, unknown: [...new Set(unknown)] };
+  return { plan: { th, imported: new Date().toISOString(), rows, tag: exp.tag || '', prioV: 3, running, exportAt: exp.timestamp ? exp.timestamp * 1000 : Date.now(), starts: [] }, unknown: [...new Set(unknown)] };
 }
 function doImport(text) {
   let exp;
@@ -592,14 +621,15 @@ function nextUp(queue) {
 /* ---------- actions ---------- */
 function started(k) {
   const r = S.plan.rows.find(x => x.k === k); if (!r || r.left <= 0) return;
-  r.left--; r.lastAt = Date.now(); S.undo.push(k); if (S.undo.length > 50) S.undo.shift(); normalise(); save(); render();
+  r.left--; r.lastAt = Date.now(); (S.plan.starts = S.plan.starts || []).push({ k, at: r.lastAt }); S.undo.push(k); if (S.undo.length > 50) S.undo.shift(); normalise(); save(); render();
   toast(`Started ${r.n} level ${r.L}.`, 'Undo', undo);
 }
+function dropStart(k) { const st = S.plan.starts || []; for (let i = st.length - 1; i >= 0; i--) if (st[i].k === k) { st.splice(i, 1); return; } }
 function undo() {
   const u = S.undo.pop(); if (!u) return;
   const k = typeof u === 'string' ? u : u.k;
   const r = S.plan.rows.find(x => x.k === k); if (!r) return;
-  if (typeof u === 'string') r.left = Math.min(r.start, r.left + 1); else { r.left = u.prev; r.start = Math.max(r.start, u.prev); }
+  if (typeof u === 'string') { r.left = Math.min(r.start, r.left + 1); dropStart(k); } else { r.left = u.prev; r.start = Math.max(r.start, u.prev); }
   normalise(); save(); render(); toast(`Put back ${r.n} level ${r.L}.`);
 }
 function setLeft(k, v) {
@@ -614,7 +644,7 @@ function setLeft(k, v) {
 
 function putBack(k) {
   const r = S.plan && S.plan.rows.find(x => x.k === k); if (!r || r.left >= r.start) return;
-  r.left++; normalise(); save(); render(); renderHistory(); toast(`Put back ${r.n} level ${r.L}.`);
+  r.left++; dropStart(k); normalise(); save(); render(); renderHistory(); toast(`Put back ${r.n} level ${r.L}.`);
 }
 function renderHistory() {
   const box = $('#historyList'); if (!box) return;
@@ -681,6 +711,79 @@ function groupTr(g, ri, t, open) {
 function blockCols() { const w = ($('#app') || document.body).clientWidth || window.innerWidth; return w >= 3 * 580 + 32 ? 3 : w >= 2 * 580 + 16 ? 2 : 1; }
 let lastCols = 0;
 window.addEventListener('resize', () => { const c = blockCols(); if (c !== lastCols) { lastCols = c; if (S.plan) render(); } });
+
+/* ---------- coming up: who is busy, what goes on next, what it costs ---------- */
+const HOUR = 3600e3, DAY = 86400e3;
+function comingUp(horizonMs) {
+  const P = S.plan, now = Date.now(), until = now + horizonMs;
+  const levelDays = (n, L) => { const l = levelsOf(n).find(x => x.L === L); return l ? days(l.t) * (1 - eventCut()) : 0; };
+  // what's busy right now: timers from the last import, plus anything ticked since
+  const busy = [];
+  (P.running || []).forEach(x => { const end = (P.exportAt || now) + x.secs * 1000; if (end > now) busy.push({ q: x.q, n: x.n, L: x.L, end }); });
+  const starts = P.starts && P.starts.length ? P.starts : P.rows.filter(r => r.lastAt && r.left < r.start).map(r => ({ k: r.k, at: r.lastAt }));
+  starts.forEach(st => { const r = P.rows.find(x => x.k === st.k); if (!r || r.n === 'Walls') return; const end = st.at + levelDays(r.n, r.L) * DAY; if (end > now) busy.push({ q: r.queue, n: r.n, L: r.L, end }); });
+  const lastEnd = {}; busy.forEach(b => { const k = b.n + '|' + b.L; lastEnd[k] = Math.max(lastEnd[k] || 0, b.end); });
+  const busyLab = busy.filter(b => b.q === 'Lab').length;
+  const slotCount = { Builder: Math.max(1, S.set.builders || 6), Lab: Math.max(1, busyLab), Pets: 1 };
+  const slots = [];
+  ['Builder', 'Lab', 'Pets'].forEach(q => {
+    const mine = busy.filter(b => b.q === q).sort((a, b) => a.end - b.end).slice(-slotCount[q]);
+    for (let i = 0; i < slotCount[q]; i++) { const b = mine[i]; const extra = q === 'Lab' && i > 0; slots.push({ q, label: q === 'Builder' ? `Builder ${i + 1}` : q === 'Lab' ? (extra ? 'Lab (extra)' : 'Laboratory') : 'Pet House', now: b || null, free: b ? b.end : now, next: null, idle: extra, extra }); }
+  });
+  const left = {}; P.rows.forEach(r => left[r.k] = r.left);
+  const byItem = {}; P.rows.forEach(r => (byItem[r.n] = byItem[r.n] || {})[r.L] = r);
+  const order = q => P.rows.filter(r => r.queue === q && r.n !== 'Walls').sort((a, b) => a.prio - b.prio || rowCost(a) - rowCost(b));
+  const queues = { Builder: order('Builder'), Lab: order('Lab'), Pets: order('Pets') };
+  const ready = (r, t) => { const prev = byItem[r.n] && byItem[r.n][r.L - 1]; if (!prev) return (lastEnd[r.n + '|' + (r.L - 1)] || 0) <= t; return left[prev.k] === 0 && (lastEnd[prev.k] || 0) <= t; };
+  const planned = [];
+  for (let guard = 0; guard < 2000; guard++) {
+    const open = slots.filter(s => !s.idle && s.free < until).sort((a, b) => a.free - b.free);
+    if (!open.length) break;
+    const slot = open[0], t = Math.max(slot.free, now);
+    const r = queues[slot.q].find(x => left[x.k] > 0 && ready(x, t));
+    if (!r) {
+      // nothing can start yet: wait for the next thing in this queue to finish, or give up
+      const waits = Object.values(lastEnd).filter(e => e > t);
+      const nextT = waits.length ? Math.min(...waits) : Infinity;
+      if (nextT === Infinity || nextT >= until) { slot.idle = true; continue; }
+      slot.free = nextT; continue;
+    }
+    const d = rowDays(r), end = t + d * DAY;
+    left[r.k]--; lastEnd[r.k] = Math.max(lastEnd[r.k] || 0, end);
+    planned.push({ slot: slot.label, q: slot.q, r, start: t, end, cost: rowCost(r), res: rowRes(r) });
+    if (!slot.next) slot.next = { r, start: t };
+    slot.free = end;
+  }
+  const need = { G: 0, E: 0, D: 0 }; planned.forEach(p => { need[p.res] = (need[p.res] || 0) + p.cost; });
+  return { slots, planned, need, stale: !P.running, exportAt: P.exportAt };
+}
+function agoText(t) { const d = Date.now() - t; if (d < 90e3) return 'just now'; if (d < HOUR) return `${Math.round(d / 60e3)} minutes ago`; if (d < DAY) return `${Math.round(d / HOUR)} hours ago`; const n = Math.round(d / DAY); return `${n} day${n > 1 ? 's' : ''} ago`; }
+function whenText(t) {
+  const d = t - Date.now(); if (d <= 60e3) return 'now';
+  if (d < DAY) { const h = Math.floor(d / HOUR), m = Math.round((d % HOUR) / 60e3); return `in ${h ? h + 'h ' : ''}${m}m`; }
+  return `in ${dur(d / DAY)}`;
+}
+function comingUpHtml() {
+  const H = { '24h': DAY, '3d': 3 * DAY, '7d': 7 * DAY }[S.set.horizon || '24h'] || DAY;
+  const c = comingUp(H), closed = !!(S.set.closed || {})['c:up'];
+  const label = { '24h': 'the next 24 hours', '3d': 'the next 3 days', '7d': 'the next 7 days' }[S.set.horizon || '24h'];
+  const res = ['G', 'E', 'D'].map(k => `<div class="need"><span>${{ G: 'Gold', E: 'Elixir', D: 'Dark elixir' }[k]}</span><b>${fmt(c.need[k] || 0)}${RES_ICON[k]}</b></div>`).join('');
+  const rows = c.slots.map(s => {
+    const nowTxt = s.now ? `${icon(s.now.n, s.now.L)}<span>${esc(s.now.n)} ${s.now.L}</span>` : '<span class="muted">Free</span>';
+    const freeTxt = s.now ? whenText(s.now.end) : 'now';
+    const nx = s.next ? `${icon(s.next.r.n, s.next.r.L)}<span>${esc(s.next.r.n)} ${s.next.r.L}<small>${fmt(rowCost(s.next.r))}${RES_ICON[rowRes(s.next.r)]}${s.next.start > Date.now() + 60e3 ? `, ${whenText(s.next.start)}` : ''}</small></span>` : `<span class="muted">${s.extra ? 'Extra slot ends after this' : s.idle ? 'Nothing ready' : 'Later'}</span>`;
+    return `<tr class="${{ Builder: 'builders', Lab: 'lab', Pets: 'pets' }[s.q]}"><th scope="row">${s.label}</th><td><span class="nm">${nowTxt}</span></td><td class="n">${freeTxt}</td><td><span class="nm">${nx}</span></td></tr>`;
+  }).join('');
+  return `<section class="upcoming${closed ? ' closed' : ''}">
+    <header><h2><button class="sect" data-sect="c:up" aria-expanded="${!closed}">Coming up</button></h2><span class="hx"><span class="sch" aria-hidden="true">▾</span></span></header>
+    <div class="inner">
+      <div class="uphead"><p>To start everything due in <b>${label}</b>, you’ll need:</p>
+        <div class="seg" role="group" aria-label="Time window">${['24h', '3d', '7d'].map(k => `<button data-horizon="${k}" aria-pressed="${(S.set.horizon || '24h') === k}">${{ '24h': '24 hours', '3d': '3 days', '7d': '7 days' }[k]}</button>`).join('')}</div></div>
+      <div class="needs">${res}</div>
+      ${c.stale ? '<p class="note">Import your village again to see what’s upgrading right now. Until then, this assumes everything is free.</p>' : `<p class="note">Based on your village export from ${agoText(c.exportAt)}${(S.plan.starts || []).length ? ' and the upgrades you’ve ticked since' : ''}. Your order decides what goes on next.</p>`}
+      <div class="scroll"><table class="slots"><thead><tr><th scope="col">Slot</th><th scope="col">Now</th><th scope="col" class="n">Free</th><th scope="col">Put on next</th></tr></thead><tbody>${rows}</tbody></table></div>
+    </div></section>`;
+}
 const THEME_LABEL = { auto: 'Theme: match Mac', light: 'Theme: day', dark: 'Theme: night' };
 function applyTheme() { const t = S.set.theme || 'auto'; if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t; const b = $('#btnTheme'); if (b) b.textContent = THEME_LABEL[t]; }
 
@@ -725,7 +828,7 @@ function render() {
     Pets: F.maxed.length ? `Maxed when the builders finish: ${F.maxed.join(', ')}.` : 'No pets maxed before the builders finish.'
   };
   const qDays = { Builder: F.builders, Lab: F.lab, Pets: F.pets };
-  let html = `<section class="queues">` + QUEUES.map(q => {
+  let html = comingUpHtml() + `<section class="queues">` + QUEUES.map(q => {
     const nu = nextUp(q.id);
     const qc = !!(S.set.closed || {})['q:' + q.id];
     return `<article class="queue ${q.cls}${qc ? ' closed' : ''}">
@@ -773,7 +876,7 @@ function render() {
 /* ---------- sync via a private GitHub gist ---------- */
 const SYNC_STORE = 'clashOfPlans.sync';
 // how each device looks stays with that device: folded sections, open items, filters, theme
-const VIEW_KEYS = ['closed', 'open', 'times', 'queue', 'sort', 'theme', 'search'];
+const VIEW_KEYS = ['closed', 'open', 'times', 'queue', 'sort', 'theme', 'search', 'horizon'];
 const GIST_DESC = 'Clash of Plans sync';
 const GIST_FILE = 'clash-of-plans.json';
 let SY = (() => { try { return JSON.parse(localStorage.getItem(SYNC_STORE)) || {}; } catch (e) { return {}; } })();
@@ -863,6 +966,7 @@ document.addEventListener('click', e => {
   if (t.classList.contains('sect')) { S.set.closed = S.set.closed || {}; S.set.closed[t.dataset.sect] = !S.set.closed[t.dataset.sect]; save(true); return render(); }
   if (t.classList.contains('fold')) { S.set.open = S.set.open || {}; S.set.open[t.dataset.n] = !S.set.open[t.dataset.n]; save(true); return render(); }
   if (t.id === 'btnExpand') { const all = !!(S.plan && S.plan.rows.some(r => !(S.set.open || {})[r.n])); S.set.open = {}; if (all && S.plan) S.plan.rows.forEach(r => S.set.open[r.n] = true); save(true); return render(); }
+  if (t.dataset.horizon) { S.set.horizon = t.dataset.horizon; save(true); return render(); }
   if (t.dataset.queue) { S.set.queue = t.dataset.queue; save(true); return render(); }
   if (t.id !== 'btnMenu' && t.closest('.actions') && $('.top').classList.contains('open')) { $('.top').classList.remove('open'); $('#btnMenu').setAttribute('aria-expanded', 'false'); }
   switch (t.id) {
@@ -908,6 +1012,8 @@ render();
 if (SY.token && SY.gistId) pull(true);
 // a new device has no prices yet: fetch them straight away
 if (!S.data) setTimeout(() => updatePrices(), 300);
+// keep the 'free in' times fresh
+setInterval(() => { if (document.visibilityState === 'visible' && S.plan && !/INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || '') && !document.querySelector('dialog[open]')) render(); }, 60000);
 
 </script>
 </body>
