@@ -265,6 +265,13 @@ table.slots td.n { white-space: nowrap; }
   .needs { gap: 6px; } .need { padding: 6px 8px; } .need b { font-size: 18px; }
   .uphead .seg { width: 100%; } .uphead .seg button { flex: 1; }
 }
+
+.need label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.need .bank { width: 100%; font-variant-numeric: tabular-nums; }
+.need small { color: var(--muted); font-size: 12px; }
+.upcoming .tip { display: flex; align-items: center; gap: 10px; margin: 4px 0 8px; padding: 8px 12px; border: 2px dashed var(--line); border-radius: 10px; }
+.slots em.short { display: block; font-style: normal; font-weight: 700; color: var(--walls); }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 540px) { .needs { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -336,7 +343,7 @@ table.slots td.n { white-space: nowrap; }
 <script>
 'use strict';
 /* ================= Clash of Plans ================= */
-const APP_VERSION = '2026.11.30.2';
+const APP_VERSION = '2026.12.11.1';
 const STORE = 'clashOfPlans.v1';
 const API = 'https://clashofclans.fandom.com/api.php';
 
@@ -583,7 +590,7 @@ function buildPlan(exp) {
   if (S.plan && S.plan.th === th) S.plan.rows.forEach(r => {
     if (!r.old) return;
     const a = agg[r.k];
-    if (a) a.start = Math.max(a.start, r.start); else agg[r.k] = { ...r, left: 0 };
+    if (a) a.start = Math.max(a.start, r.start); else { agg[r.k] = { ...r, left: 0 }; delete agg[r.k].lastAt; }
   });
   const rows = Object.values(agg);
   rows.forEach(r => r.base = r.left); // what was left at import: the Started list only shows what you've ticked since
@@ -732,7 +739,8 @@ function comingUp(horizonMs) {
   // what's busy right now: timers from the last import, plus anything ticked since
   const busy = [];
   (P.running || []).forEach(x => { const end = (P.exportAt || now) + x.secs * 1000; if (end > now) busy.push({ q: x.q, n: x.n, L: x.L, end }); });
-  const starts = P.starts && P.starts.length ? P.starts : P.rows.filter(r => r.lastAt && r.left < r.start).map(r => ({ k: r.k, at: r.lastAt }));
+  // after an import only ticks made since count: the export already says what's still running
+  const starts = Array.isArray(P.starts) ? P.starts : P.rows.filter(r => r.lastAt && r.left < (r.base ?? r.start)).map(r => ({ k: r.k, at: r.lastAt }));
   starts.forEach(st => { const r = P.rows.find(x => x.k === st.k); if (!r || r.n === 'Walls') return; const end = st.at + levelDays(r.n, r.L) * DAY; if (end > now) busy.push({ q: r.queue, n: r.n, L: r.L, end }); });
   const lastEnd = {}; busy.forEach(b => { const k = b.n + '|' + b.L; lastEnd[k] = Math.max(lastEnd[k] || 0, b.end); });
   const busyLab = busy.filter(b => b.q === 'Lab').length;
@@ -747,12 +755,17 @@ function comingUp(horizonMs) {
   const order = q => P.rows.filter(r => r.queue === q && r.n !== 'Walls').sort((a, b) => a.prio - b.prio || rowCost(a) - rowCost(b));
   const queues = { Builder: order('Builder'), Lab: order('Lab'), Pets: order('Pets') };
   const ready = (r, t) => { const prev = byItem[r.n] && byItem[r.n][r.L - 1]; if (!prev) return (lastEnd[r.n + '|' + (r.L - 1)] || 0) <= t; return left[prev.k] === 0 && (lastEnd[prev.k] || 0) <= t; };
+  const bank = S.set.bank || {}, useBank = ['G', 'E', 'D'].some(k => +bank[k] > 0);
+  const budget = { G: +bank.G || 0, E: +bank.E || 0, D: +bank.D || 0 };
   const planned = [];
   for (let guard = 0; guard < 2000; guard++) {
     const open = slots.filter(s => !s.idle && s.free < until).sort((a, b) => a.free - b.free);
     if (!open.length) break;
     const slot = open[0], t = Math.max(slot.free, now);
-    const r = queues[slot.q].find(x => left[x.k] > 0 && ready(x, t));
+    const cands = queues[slot.q].filter(x => left[x.k] > 0 && ready(x, t));
+    // with storages entered: take the first upgrade in your order you can actually pay for
+    let r = useBank ? cands.find(x => rowCost(x) <= budget[rowRes(x)]) : cands[0], short = 0;
+    if (!r && cands.length) { r = cands[0]; short = rowCost(r) - budget[rowRes(r)]; }
     if (!r) {
       // nothing can start yet: wait for the next thing in this queue to finish, or give up
       const waits = Object.values(lastEnd).filter(e => e > t);
@@ -762,12 +775,16 @@ function comingUp(horizonMs) {
     }
     const d = rowDays(r), end = t + d * DAY;
     left[r.k]--; lastEnd[r.k] = Math.max(lastEnd[r.k] || 0, end);
-    planned.push({ slot: slot.label, q: slot.q, r, start: t, end, cost: rowCost(r), res: rowRes(r) });
-    if (!slot.next) slot.next = { r, start: t };
+    if (useBank && !short) budget[rowRes(r)] -= rowCost(r);
+    planned.push({ slot: slot.label, q: slot.q, r, start: t, end, cost: rowCost(r), res: rowRes(r), short });
+    if (!slot.next) slot.next = { r, start: t, short };
     slot.free = end;
   }
-  const need = { G: 0, E: 0, D: 0 }; planned.forEach(p => { need[p.res] = (need[p.res] || 0) + p.cost; });
-  return { slots, planned, need, stale: !P.running, exportAt: P.exportAt };
+  const need = { G: 0, E: 0, D: 0 }; planned.forEach(p => { if (!p.short) need[p.res] = (need[p.res] || 0) + p.cost; });
+  // whatever's left can go on walls, which take gold or elixir and need no builder time
+  const wall = P.rows.filter(r => r.n === 'Walls' && r.left > 0).sort((a, b) => a.L - b.L)[0];
+  const wallCost = wall ? rowCost(wall) : 0;
+  return { slots, planned, need, stale: !P.running, exportAt: P.exportAt, useBank, budget, wall, wallCost };
 }
 function agoText(t) { const d = Date.now() - t; if (d < 90e3) return 'just now'; if (d < HOUR) return `${Math.round(d / 60e3)} minutes ago`; if (d < DAY) return `${Math.round(d / HOUR)} hours ago`; const n = Math.round(d / DAY); return `${n} day${n > 1 ? 's' : ''} ago`; }
 function whenText(t) {
@@ -779,20 +796,24 @@ function comingUpHtml() {
   const H = { '24h': DAY, '3d': 3 * DAY, '7d': 7 * DAY }[S.set.horizon || '24h'] || DAY;
   const c = comingUp(H), closed = !!(S.set.closed || {})['c:up'];
   const label = { '24h': 'the next 24 hours', '3d': 'the next 3 days', '7d': 'the next 7 days' }[S.set.horizon || '24h'];
-  const res = ['G', 'E', 'D'].map(k => `<div class="need"><span>${{ G: 'Gold', E: 'Elixir', D: 'Dark elixir' }[k]}</span><b>${fmt(c.need[k] || 0)}${RES_ICON[k]}</b></div>`).join('');
+  const RN = { G: 'Gold', E: 'Elixir', D: 'Dark elixir' }, bank = S.set.bank || {};
+  const res = ['G', 'E', 'D'].map(k => `<div class="need"><label><span>${RN[k]} in storage</span><input class="bank" data-res="${k}" type="number" min="0" inputmode="numeric" value="${+bank[k] || ''}" placeholder="0"></label>
+    <b>${fmt(c.need[k] || 0)}${RES_ICON[k]}</b><small>${c.useBank ? `to spend, ${fmt(c.budget[k])} left over` : 'needed'}</small></div>`).join('');
+  const spare = c.useBank ? c.budget.G + c.budget.E : 0, walls = c.wall && c.wallCost ? Math.min(c.wall.left, Math.floor(spare / c.wallCost)) : 0;
+  const wallTip = walls > 0 ? `<p class="tip">${icon('Walls', c.wall.L)}<span>With what’s left, you can do about <b>${walls} walls</b> to level ${c.wall.L} straight away. Walls don’t need a builder, so it’s the best home for spare gold and elixir.</span></p>` : '';
   const rows = c.slots.map(s => {
     const nowTxt = s.now ? `${icon(s.now.n, s.now.L)}<span>${esc(s.now.n)} ${s.now.L}</span>` : '<span class="muted">Free</span>';
     const freeTxt = s.now ? whenText(s.now.end) : 'now';
-    const nx = s.next ? `${icon(s.next.r.n, s.next.r.L)}<span>${esc(s.next.r.n)} ${s.next.r.L}<small>${fmt(rowCost(s.next.r))}${RES_ICON[rowRes(s.next.r)]}${s.next.start > Date.now() + 60e3 ? `, ${whenText(s.next.start)}` : ''}</small></span>` : `<span class="muted">${s.extra ? 'Extra slot ends after this' : s.idle ? 'Nothing ready' : 'Later'}</span>`;
+    const nx = s.next ? `${icon(s.next.r.n, s.next.r.L)}<span>${esc(s.next.r.n)} ${s.next.r.L}<small>${fmt(rowCost(s.next.r))}${RES_ICON[rowRes(s.next.r)]}${s.next.start > Date.now() + 60e3 ? `, ${whenText(s.next.start)}` : ''}${s.next.short ? `<em class="short">Save up ${fmt(s.next.short)} more</em>` : ''}</small></span>` : `<span class="muted">${s.extra ? 'Extra slot ends after this' : s.idle ? 'Nothing ready' : 'Later'}</span>`;
     return `<tr class="${{ Builder: 'builders', Lab: 'lab', Pets: 'pets' }[s.q]}"><th scope="row">${s.label}</th><td><span class="nm">${nowTxt}</span></td><td class="n">${freeTxt}</td><td><span class="nm">${nx}</span></td></tr>`;
   }).join('');
   return `<section class="upcoming${closed ? ' closed' : ''}">
     <header><h2><button class="sect" data-sect="c:up" aria-expanded="${!closed}">Coming up</button></h2><span class="hx"><span class="sch" aria-hidden="true">▾</span></span></header>
     <div class="inner">
-      <div class="uphead"><p>To start everything due in <b>${label}</b>, you’ll need:</p>
+      <div class="uphead"><p>${c.useBank ? `What to start in <b>${label}</b> with what you’ve got:` : `Enter what’s in your storages for a plan you can actually afford. Without it, this is everything due in <b>${label}</b>:`}</p>
         <div class="seg" role="group" aria-label="Time window">${['24h', '3d', '7d'].map(k => `<button data-horizon="${k}" aria-pressed="${(S.set.horizon || '24h') === k}">${{ '24h': '24 hours', '3d': '3 days', '7d': '7 days' }[k]}</button>`).join('')}</div></div>
-      <div class="needs">${res}</div>
-      ${c.stale ? '<p class="note">Import your village again to see what’s upgrading right now. Until then, this assumes everything is free.</p>' : `<p class="note">Based on your village export from ${agoText(c.exportAt)}${(S.plan.starts || []).length ? ' and the upgrades you’ve ticked since' : ''}. Your order decides what goes on next.</p>`}
+      <div class="needs">${res}</div>${wallTip}
+      ${c.stale ? '<p class="note">Import your village again to see what’s upgrading right now. Until then, this assumes everything is free.</p>' : `<p class="note">Based on your village export from ${agoText(c.exportAt)}${(S.plan.starts || []).length ? ' and the upgrades you’ve ticked since' : ''}. Your order decides what goes on next${c.useBank ? ', skipping anything you can’t afford yet' : ''}.</p>`}
       <div class="scroll"><table class="slots"><thead><tr><th scope="col">Slot</th><th scope="col">Now</th><th scope="col" class="n">Free</th><th scope="col">Put on next</th></tr></thead><tbody>${rows}</tbody></table></div>
     </div></section>`;
 }
@@ -1019,6 +1040,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.classList.contains('bank')) { S.set.bank = Object.assign({}, S.set.bank, { [t.dataset.res]: Math.max(0, +t.value || 0) }); save(); return render(); }
   if (t.classList.contains('gprio')) return setGroupPrio(t.dataset.n, t.value);
   if (t.classList.contains('prio')) return setPrio(t.dataset.k, t.value);
   if (t.classList.contains('qty')) return setLeft(t.dataset.k, t.value);
