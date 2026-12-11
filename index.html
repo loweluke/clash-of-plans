@@ -272,6 +272,17 @@ table.slots td.n { white-space: nowrap; }
 .upcoming .tip { display: flex; align-items: center; gap: 10px; margin: 4px 0 8px; padding: 8px 12px; border: 2px dashed var(--line); border-radius: 10px; }
 .slots em.short { display: block; font-style: normal; font-weight: 700; color: var(--walls); }
 @media (max-width: 760px), (pointer: coarse) and (max-height: 540px) { .needs { grid-template-columns: 1fr; } }
+
+.wprow { display: grid; grid-template-columns: 1fr auto 9em; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.wpl { font-weight: 700; }
+.step { display: inline-flex; align-items: center; }
+.step button { width: 36px; height: 34px; padding: 0; font-size: 18px; }
+.step input { width: 4.5em; text-align: center; margin: 0 6px; border: 2px solid var(--line); background: var(--surface2); border-radius: 9px; padding: 5px; }
+.wpc { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wpsum { margin: 12px 0 4px; }
+#wpSum { color: var(--walls); } #wpSum.ok { color: var(--lab); }
+#wpMsg { font-size: 13px; color: var(--muted); } #wpMsg.err { color: var(--walls); font-weight: 700; }
+@media (max-width: 760px) { .wprow { grid-template-columns: 1fr auto; } .wpc { grid-column: 1 / -1; text-align: left; } }
 </style>
 </head>
 <body>
@@ -313,6 +324,17 @@ table.slots td.n { white-space: nowrap; }
   <main id="app"></main>
   <footer>Clash of Plans is a fan-made tool, not affiliated with Supercell. Prices and pictures come from the Clash of Clans Wiki (CC BY-SA). <span id="appVersion"></span></footer>
 </div>
+<dialog id="dlgWalls" aria-labelledby="wpTitle">
+  <h2 id="wpTitle">Walls</h2>
+  <p id="wpEach"></p>
+  <p>How did you pay for them? The amounts come off your storage boxes.</p>
+  <div class="wprow"><span class="wpl">Gold</span><div class="step"><button data-step="-1" data-for="wpG" aria-label="One fewer">−</button><input id="wpG" type="number" min="0" inputmode="numeric"><button data-step="1" data-for="wpG" aria-label="One more">+</button></div><span class="wpc" id="wpGc"></span></div>
+  <div class="wprow"><span class="wpl">Elixir</span><div class="step"><button data-step="-1" data-for="wpE" aria-label="One fewer">−</button><input id="wpE" type="number" min="0" inputmode="numeric"><button data-step="1" data-for="wpE" aria-label="One more">+</button></div><span class="wpc" id="wpEc"></span></div>
+  <div class="wprow"><span class="wpl">Wall Rings</span><div class="step"><button data-step="-1" data-for="wpW" aria-label="One fewer">−</button><input id="wpW" type="number" min="0" inputmode="numeric"><button data-step="1" data-for="wpW" aria-label="One more">+</button></div><span class="wpc" id="wpWc"></span></div>
+  <p class="wpsum">Walls accounted for: <b id="wpSum"></b></p>
+  <p id="wpMsg" hidden></p>
+  <div class="row"><button id="wpCancel">Cancel</button><button id="wpApply" class="go">Apply</button></div>
+</dialog>
 <dialog id="dlgImport" aria-labelledby="impTitle">
   <h2 id="impTitle">Import village</h2>
   <p>In Clash, open Settings, then More Settings, and copy your village data. Paste all of it below. Upgrades already in progress count as started.</p>
@@ -343,7 +365,7 @@ table.slots td.n { white-space: nowrap; }
 <script>
 'use strict';
 /* ================= Clash of Plans ================= */
-const APP_VERSION = '2026.12.11.1';
+const APP_VERSION = '2026.12.11.3';
 const STORE = 'clashOfPlans.v1';
 const API = 'https://clashofclans.fandom.com/api.php';
 
@@ -638,32 +660,92 @@ function nextUp(queue) {
 }
 
 /* ---------- actions ---------- */
+/* storages: ticking takes the cost off what you entered, undoing puts it back */
+const RES_NAME = { G: 'gold', E: 'elixir', D: 'dark elixir' };
+function bankOn() { const b = S.set.bank || {}; return ['G', 'E', 'D'].some(k => +b[k] > 0); }
+function spend(r, n) {
+  if (!bankOn()) return null;
+  const b = S.set.bank = Object.assign({ G: 0, E: 0, D: 0 }, S.set.bank), paid = { G: 0, E: 0, D: 0 };
+  let cost = rowCost(r) * n;
+  // walls take gold or elixir: use gold first, then elixir
+  const order = rowRes(r) === 'W' ? ['G', 'E'] : [rowRes(r)];
+  order.forEach(k => { const take = Math.min(cost, +b[k] || 0); b[k] = (+b[k] || 0) - take; paid[k] += take; cost -= take; });
+  return paid;
+}
+function refund(paid) { if (!paid) return; const b = S.set.bank = Object.assign({ G: 0, E: 0, D: 0 }, S.set.bank); ['G', 'E', 'D'].forEach(k => b[k] = (+b[k] || 0) + (paid[k] || 0)); }
+function paidText(paid) { if (!paid) return ''; const parts = ['G', 'E', 'D'].filter(k => paid[k] > 0).map(k => `${fmt(paid[k])} ${RES_NAME[k]}`); return parts.length ? ` Took ${parts.join(' and ')} off your storage.` : ''; }
 function started(k) {
   const r = S.plan.rows.find(x => x.k === k); if (!r || r.left <= 0) return;
-  r.left--; r.lastAt = Date.now(); (S.plan.starts = S.plan.starts || []).push({ k, at: r.lastAt }); S.undo.push(k); if (S.undo.length > 50) S.undo.shift(); normalise(); save(); render();
-  toast(`Started ${r.n} level ${r.L}.`, 'Undo', undo);
+  if (r.n === 'Walls') return setLeft(k, r.left - 1);
+  const paid = spend(r, 1);
+  r.left--; r.lastAt = Date.now(); (S.plan.starts = S.plan.starts || []).push({ k, at: r.lastAt, paid }); S.undo.push({ k, tick: true, paid }); if (S.undo.length > 50) S.undo.shift(); normalise(); save(); render();
+  toast(`Started ${r.n} level ${r.L}.${paidText(paid)}`, 'Undo', undo);
 }
-function dropStart(k) { const st = S.plan.starts || []; for (let i = st.length - 1; i >= 0; i--) if (st[i].k === k) { st.splice(i, 1); return; } }
+function dropStart(k) { const st = S.plan.starts || []; for (let i = st.length - 1; i >= 0; i--) if (st[i].k === k) return st.splice(i, 1)[0]; return null; }
 function undo() {
   const u = S.undo.pop(); if (!u) return;
   const k = typeof u === 'string' ? u : u.k;
   const r = S.plan.rows.find(x => x.k === k); if (!r) return;
-  if (typeof u === 'string') { r.left = Math.min(r.start, r.left + 1); dropStart(k); } else { r.left = u.prev; r.start = Math.max(r.start, u.prev); }
+  if (typeof u === 'string' || u.tick) { r.left = Math.min(r.start, r.left + 1); dropStart(k); } else { r.left = u.prev; r.start = Math.max(r.start, u.prev); }
+  if (u.paid) refund(u.paid);
   normalise(); save(); render(); toast(`Put back ${r.n} level ${r.L}.`);
 }
 function setLeft(k, v) {
   const r = S.plan.rows.find(x => x.k === k); if (!r) return;
   const n = Math.max(0, parseInt(v, 10)); if (isNaN(n) || n === r.left) return render();
-  S.undo.push({ k, prev: r.left });
+  // walls done with storages entered: ask how they were paid for first
+  if (n < r.left && r.n === 'Walls' && bankOn()) return openWallPay(r, n);
+  applyLeft(r, n, null);
+}
+function applyLeft(r, n, paid) {
+  S.undo.push({ k: r.k, prev: r.left, paid });
   if (n > r.start) r.start = n;
   if (n < r.left) r.lastAt = Date.now();
   const was = r.left; r.left = n; save(); render();
-  toast(`${r.n} level ${r.L}: ${was} left, now ${n}.`, 'Undo', undo);
+  toast(`${r.n} level ${r.L}: ${was} left, now ${n}.${paidText(paid)}`, 'Undo', undo);
 }
+
+/* how were these walls paid for? */
+let WP = null;
+function openWallPay(r, n) {
+  const done = r.left - n, each = rowCost(r), b = S.set.bank || {};
+  // start with gold, then elixir, then rings, as far as each goes
+  let g = Math.min(done, Math.floor((+b.G || 0) / each)), e = Math.min(done - g, Math.floor((+b.E || 0) / each)), w = done - g - e;
+  WP = { k: r.k, n, done, each };
+  $('#wpTitle').textContent = `${done} wall${done > 1 ? 's' : ''} to level ${r.L}`;
+  $('#wpEach').textContent = `Each one costs ${fmt(each)} gold or elixir, or one Wall Ring.`;
+  $('#wpG').value = g; $('#wpE').value = e; $('#wpW').value = w;
+  wallPayCheck(); openDialog('#dlgWalls');
+}
+function wallPayCheck() {
+  if (!WP) return;
+  const v = id => Math.max(0, parseInt($(id).value, 10) || 0), g = v('#wpG'), e = v('#wpE'), w = v('#wpW'), sum = g + e + w, b = S.set.bank || {};
+  $('#wpGc').textContent = `${fmt(g * WP.each)} gold`; $('#wpEc').textContent = `${fmt(e * WP.each)} elixir`; $('#wpWc').textContent = `${w} ring${w === 1 ? '' : 's'}`;
+  const msgs = [];
+  if (sum !== WP.done) msgs.push(sum < WP.done ? `That’s ${sum} of ${WP.done}. Add ${WP.done - sum} more.` : `That’s ${sum}, but you did ${WP.done}. Take ${sum - WP.done} off.`);
+  if (g * WP.each > (+b.G || 0)) msgs.push(`That’s more gold than your storage box says you have (${fmt(+b.G || 0)}).`);
+  if (e * WP.each > (+b.E || 0)) msgs.push(`That’s more elixir than your storage box says you have (${fmt(+b.E || 0)}).`);
+  const m = $('#wpMsg'); m.textContent = msgs.join(' '); m.hidden = !msgs.length;
+  m.classList.toggle('err', sum !== WP.done);
+  $('#wpApply').disabled = sum !== WP.done;
+  $('#wpSum').textContent = `${sum} of ${WP.done}`;
+  $('#wpSum').classList.toggle('ok', sum === WP.done);
+}
+function wallPayApply() {
+  if (!WP) return;
+  const v = id => Math.max(0, parseInt($(id).value, 10) || 0), g = v('#wpG'), e = v('#wpE'), w = v('#wpW');
+  if (g + e + w !== WP.done) return wallPayCheck();
+  const r = S.plan.rows.find(x => x.k === WP.k), bank = S.set.bank = Object.assign({ G: 0, E: 0, D: 0 }, S.set.bank);
+  const paid = { G: Math.min(g * WP.each, +bank.G || 0), E: Math.min(e * WP.each, +bank.E || 0), D: 0 };
+  bank.G -= paid.G; bank.E -= paid.E;
+  const n = WP.n; WP = null; closeDialog('#dlgWalls');
+  applyLeft(r, n, paid);
+}
+function wallPayCancel() { WP = null; closeDialog('#dlgWalls'); render(); }
 
 function putBack(k) {
   const r = S.plan && S.plan.rows.find(x => x.k === k); if (!r || r.left >= (r.base ?? r.start)) return;
-  r.left++; dropStart(k); normalise(); save(); render(); renderHistory(); toast(`Put back ${r.n} level ${r.L}.`);
+  r.left++; const st = dropStart(k); if (st && st.paid) refund(st.paid); normalise(); save(); render(); renderHistory(); toast(`Put back ${r.n} level ${r.L}.${st && st.paid ? ' Its cost is back in your storage.' : ''}`);
 }
 function renderHistory() {
   const box = $('#historyList'); if (!box) return;
@@ -1008,6 +1090,7 @@ function closeDialog(id) { const d = $(id); if (d.close) d.close(); else d.remov
 /* ---------- wiring ---------- */
 document.addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.step) { const i = $('#' + t.dataset.for); i.value = Math.max(0, (parseInt(i.value, 10) || 0) + (+t.dataset.step)); return wallPayCheck(); }
   if (t.classList.contains('tick')) return started(t.dataset.k);
   if (t.classList.contains('putback')) return putBack(t.dataset.k);
   if (t.classList.contains('sect')) { S.set.closed = S.set.closed || {}; S.set.closed[t.dataset.sect] = !S.set.closed[t.dataset.sect]; save(true); return render(); }
@@ -1026,6 +1109,8 @@ document.addEventListener('click', e => {
     case 'btnHistory': renderHistory(); return openDialog('#dlgHistory');
     case 'closeHistory': return closeDialog('#dlgHistory');
     case 'btnReset': return resetOrder();
+    case 'wpApply': return wallPayApply();
+    case 'wpCancel': return wallPayCancel();
     case 'btnReload': return reloadApp();
     case 'btnSync': return openSync();
     case 'syncConnect': { const v = $('#syncToken').value; if (!v.trim()) return; return connectSync(v); }
@@ -1052,7 +1137,7 @@ document.addEventListener('change', e => {
   if (t.id === 'setBuilders') { S.set.builders = Math.max(1, Math.min(10, +t.value || 6)); t.value = S.set.builders; save(); return render(); }
   if (t.id === 'restoreFile' && t.files[0]) { restore(t.files[0]); t.value = ''; }
 });
-document.addEventListener('input', e => { if (e.target.id === 'optSearch') { S.set.search = e.target.value; save(true); render(); const el = $('#optSearch'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+document.addEventListener('input', e => { if (/^wp[GEW]$/.test(e.target.id)) return wallPayCheck(); if (e.target.id === 'optSearch') { S.set.search = e.target.value; save(true); render(); const el = $('#optSearch'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
 document.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'z' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); undo(); } });
 
 function migrate() { let changed = false; if (S.plan && S.data && S.plan.prioV !== 3) { applyDefaults(S.plan.rows); S.plan.prioV = 3; changed = true; } normalise(); save(!changed); }
